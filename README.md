@@ -2,7 +2,7 @@
 
 Android-приложение `com.example.batteryvoice`, которое голосом сообщает о состоянии аккумулятора.
 
-**APK:** [`dist/batteryvoice.apk`](dist/batteryvoice.apk) · версия 1.1 · minSdk 26 · targetSdk 34
+**APK:** [`dist/batteryvoice.apk`](dist/batteryvoice.apk) · версия 1.2 · minSdk 26 · targetSdk 34
 
 <img src="dist/icon.png" width="120" alt="иконка BatteryVoice">
 
@@ -33,10 +33,10 @@ Android-приложение `com.example.batteryvoice`, которое голо
 
 ## Как работает
 
-- `BatteryMonitorService` — foreground-служба (`specialUse`): слушает `ACTION_BATTERY_CHANGED`,
-  `ACTION_POWER_CONNECTED` и `ACTION_POWER_DISCONNECTED` через динамический `BroadcastReceiver`.
-  Manifest-receiver для `ACTION_BATTERY_CHANGED` не используется, потому что Android не доставляет
-  липкие broadcast'ы батареи в manifest-компоненты.
+- `BatteryMonitorService` — foreground-служба (`specialUse`): **проверяет уровень заряда раз в 15 минут**
+  через `AlarmManager` (`setAndAllowWhileIdle` + `PendingIntent.getForegroundService`), а подключение и
+  отключение зарядки (`ACTION_POWER_CONNECTED` / `ACTION_POWER_DISCONNECTED`) обрабатывает сразу.
+  Уровень читается из липкого `ACTION_BATTERY_CHANGED` без постоянной подписки на его изменения.
 - `BootReceiver` запускает службу после перезагрузки / обновления приложения, если озвучивание включено.
 - `BatteryThresholdManager` — чистая логика порогов без зависимостей от Android; состояние сохраняется
   в `SharedPreferences`, чтобы перезапуск процесса не вызывал повторные фразы.
@@ -86,3 +86,5 @@ sh test.sh           # проверки логики порогов
 - APK подписан отладочным ключом (`build/debug.keystore`, пароль `android`).
 - На Android 14+ служба объявлена как `specialUse`; для установки вручную это допустимо,
   для Google Play потребовалось бы обоснование типа службы.
+- Проверка уровня идёт через `AlarmManager.setAndAllowWhileIdle`, поэтому в режиме Doze
+  время проверки может немного сдвигаться (примерно раз в 15 минут).

@@ -1,5 +1,6 @@
 package com.example.batteryvoice;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -14,19 +15,24 @@ import android.content.pm.ServiceInfo;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.SystemClock;
 
 import com.example.batteryvoice.model.BatteryThresholdManager;
 import com.example.batteryvoice.model.SpeechAction;
 import com.example.batteryvoice.speech.SpeechEngine;
 
 /**
- * Foreground service that listens for battery and charger events and speaks
- * the phrases selected by {@link BatteryThresholdManager}.
+ * Foreground service that checks the battery level every 15 minutes, reacts
+ * immediately to charger connect/disconnect, and speaks the phrases selected
+ * by {@link BatteryThresholdManager}.
  */
 public class BatteryMonitorService extends Service {
 
     public static final String ACTION_START = "com.example.batteryvoice.action.START";
     public static final String ACTION_STOP = "com.example.batteryvoice.action.STOP";
+    public static final String ACTION_CHECK = "com.example.batteryvoice.action.CHECK";
+
+    public static final long CHECK_INTERVAL_MS = 15L * 60L * 1000L;
 
     private static final String CHANNEL_ID = "battery_voice";
     private static final int NOTIFICATION_ID = 1001;
@@ -36,10 +42,11 @@ public class BatteryMonitorService extends Service {
     private SpeechEngine speech;
     private NotificationManager notificationManager;
     private boolean receiverRegistered;
+    private boolean initialCheckDone;
     private int currentLevel = -1;
     private boolean currentCharging;
 
-    private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
+    private final BroadcastReceiver powerReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent == null) return;
@@ -66,7 +73,8 @@ public class BatteryMonitorService extends Service {
         restoreManager();
         createNotificationChannel();
         startInForeground(buildNotification());
-        registerBatteryReceiver();
+        registerPowerReceiver();
+        scheduleNextCheck();
     }
 
     @Override
@@ -74,18 +82,27 @@ public class BatteryMonitorService extends Service {
         String action = intent == null ? null : intent.getAction();
         if (ACTION_STOP.equals(action)) {
             prefs.edit().putBoolean(Prefs.ENABLED, false).apply();
+            initialCheckDone = false;
+            cancelCheck();
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
             return START_NOT_STICKY;
         }
 
         if (!prefs.getBoolean(Prefs.ENABLED, true)) {
+            cancelCheck();
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
             return START_NOT_STICKY;
         }
 
-        updateNotification();
+        if (!initialCheckDone || ACTION_CHECK.equals(action)) {
+            initialCheckDone = true;
+            checkBatteryLevel();
+            scheduleNextCheck();
+        } else {
+            updateNotification();
+        }
         return START_STICKY;
     }
 
@@ -93,10 +110,15 @@ public class BatteryMonitorService extends Service {
     public void onDestroy() {
         if (receiverRegistered) {
             try {
-                unregisterReceiver(batteryReceiver);
+                unregisterReceiver(powerReceiver);
             } catch (Throwable ignored) {
             }
             receiverRegistered = false;
+        }
+        // Keep the alarm when the system restarts the sticky service, but
+        // cancel it when the user switched BatteryVoice off.
+        if (prefs != null && !prefs.getBoolean(Prefs.ENABLED, true)) {
+            cancelCheck();
         }
         try {
             stopForeground(STOP_FOREGROUND_REMOVE);
@@ -110,19 +132,14 @@ public class BatteryMonitorService extends Service {
         return null;
     }
 
-    // ------------------------------------------------------------ receiver
+    // -------------------------------------------------------- level checks
 
-    private void registerBatteryReceiver() {
+    private void registerPowerReceiver() {
         IntentFilter filter = new IntentFilter();
-        filter.addAction(Intent.ACTION_BATTERY_CHANGED);
         filter.addAction(Intent.ACTION_POWER_CONNECTED);
         filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
-
-        Intent sticky = registerReceiver(batteryReceiver, filter);
+        registerReceiver(powerReceiver, filter);
         receiverRegistered = true;
-        if (sticky != null) {
-            handleBatteryIntent(sticky);
-        }
     }
 
     private void handleBroadcast(Intent intent) {
@@ -131,12 +148,15 @@ public class BatteryMonitorService extends Service {
             handlePowerConnected();
         } else if (Intent.ACTION_POWER_DISCONNECTED.equals(action)) {
             handlePowerDisconnected();
-        } else if (Intent.ACTION_BATTERY_CHANGED.equals(action)) {
-            handleBatteryIntent(intent);
         }
     }
 
     private void handlePowerConnected() {
+        int stickyLevel = readStickyLevel();
+        if (stickyLevel >= 0) {
+            currentLevel = stickyLevel;
+        }
+        currentCharging = true;
         SpeechAction action = manager.onPowerConnected();
         saveManager();
         if (prefs.getBoolean(Prefs.CONNECT_NOTIFICATIONS, true)) {
@@ -150,9 +170,62 @@ public class BatteryMonitorService extends Service {
     }
 
     private void handlePowerDisconnected() {
+        int stickyLevel = readStickyLevel();
+        if (stickyLevel >= 0) {
+            currentLevel = stickyLevel;
+        }
+        currentCharging = false;
         manager.onPowerDisconnected();
         saveManager();
         updateNotification();
+    }
+
+    /** Reads the current battery level via a sticky broadcast, without listening for changes. */
+    private void checkBatteryLevel() {
+        Intent sticky = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (sticky != null) {
+            handleBatteryIntent(sticky);
+        } else {
+            updateNotification();
+        }
+    }
+
+    private int readStickyLevel() {
+        Intent sticky = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (sticky == null) return -1;
+        int rawLevel = sticky.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = sticky.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+        if (rawLevel < 0 || scale <= 0) return -1;
+        return Math.round(rawLevel * 100f / scale);
+    }
+
+    private PendingIntent checkPendingIntent() {
+        Intent intent = new Intent(this, BatteryMonitorService.class);
+        intent.setAction(ACTION_CHECK);
+        return PendingIntent.getForegroundService(this, 2, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private void scheduleNextCheck() {
+        AlarmManager alarmManager = (AlarmManager) getSystemService(ALARM_SERVICE);
+        if (alarmManager == null) return;
+        long triggerAt = SystemClock.elapsedRealtime() + CHECK_INTERVAL_MS;
+        try {
+            alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerAt,
+                    checkPendingIntent());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void cancelCheck() {
+        AlarmManager alarmManager = (AlarmManager) getSystemService(ALARM_SERVICE);
+        if (alarmManager == null) return;
+        try {
+            alarmManager.cancel(checkPendingIntent());
+        } catch (Throwable ignored) {
+        }
     }
 
     private void handleBatteryIntent(Intent intent) {

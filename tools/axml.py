@@ -227,7 +227,7 @@ def build(root):
 
 def manifest():
     return El("manifest", [(None, "package", "com.example.batteryvoice"),
-                           ("versionCode", 2), ("versionName", "1.1")], [
+                           ("versionCode", 3), ("versionName", "1.2")], [
         El("uses-sdk", [("minSdkVersion", 26), ("targetSdkVersion", 34)]),
         El("uses-permission", [("name", "android.permission.RECEIVE_BOOT_COMPLETED")]),
         El("uses-permission", [("name", "android.permission.FOREGROUND_SERVICE")]),

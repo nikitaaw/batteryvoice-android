@@ -569,7 +569,7 @@ public class MainActivity extends Activity {
         if (monitorStateView == null) return;
         boolean enabled = prefs.getBoolean(Prefs.ENABLED, true);
         if (enabled) {
-            monitorStateView.setText("● Служба работает в фоне и слушает заряд");
+            monitorStateView.setText("● Служба работает в фоне · проверка каждые 15 минут");
             monitorStateView.setTextColor(p.green);
         } else {
             monitorStateView.setText("○ Озвучивание выключено");
