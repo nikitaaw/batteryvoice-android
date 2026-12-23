@@ -1,0 +1,284 @@
+package com.example.batteryvoice;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.IBinder;
+
+import com.example.batteryvoice.model.BatteryThresholdManager;
+import com.example.batteryvoice.model.SpeechAction;
+import com.example.batteryvoice.speech.SpeechEngine;
+
+/**
+ * Foreground service that listens for battery and charger events and speaks
+ * the phrases selected by {@link BatteryThresholdManager}.
+ */
+public class BatteryMonitorService extends Service {
+
+    public static final String ACTION_START = "com.example.batteryvoice.action.START";
+    public static final String ACTION_STOP = "com.example.batteryvoice.action.STOP";
+
+    private static final String CHANNEL_ID = "battery_voice";
+    private static final int NOTIFICATION_ID = 1001;
+
+    private SharedPreferences prefs;
+    private final BatteryThresholdManager manager = new BatteryThresholdManager();
+    private SpeechEngine speech;
+    private NotificationManager notificationManager;
+    private boolean receiverRegistered;
+    private int currentLevel = -1;
+    private boolean currentCharging;
+
+    private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            handleBroadcast(intent);
+        }
+    };
+
+    public static void start(Context context) {
+        Intent intent = new Intent(context, BatteryMonitorService.class);
+        intent.setAction(ACTION_START);
+        if (Build.VERSION.SDK_INT >= 26) {
+            context.startForegroundService(intent);
+        } else {
+            context.startService(intent);
+        }
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        prefs = getSharedPreferences(Prefs.NAME, MODE_PRIVATE);
+        notificationManager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        speech = SpeechEngine.get(this);
+        restoreManager();
+        createNotificationChannel();
+        startInForeground(buildNotification());
+        registerBatteryReceiver();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? null : intent.getAction();
+        if (ACTION_STOP.equals(action)) {
+            prefs.edit().putBoolean(Prefs.ENABLED, false).apply();
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        if (!prefs.getBoolean(Prefs.ENABLED, true)) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        updateNotification();
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        if (receiverRegistered) {
+            try {
+                unregisterReceiver(batteryReceiver);
+            } catch (Throwable ignored) {
+            }
+            receiverRegistered = false;
+        }
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } catch (Throwable ignored) {
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    // ------------------------------------------------------------ receiver
+
+    private void registerBatteryReceiver() {
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_BATTERY_CHANGED);
+        filter.addAction(Intent.ACTION_POWER_CONNECTED);
+        filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
+
+        Intent sticky = registerReceiver(batteryReceiver, filter);
+        receiverRegistered = true;
+        if (sticky != null) {
+            handleBatteryIntent(sticky);
+        }
+    }
+
+    private void handleBroadcast(Intent intent) {
+        String action = intent.getAction();
+        if (Intent.ACTION_POWER_CONNECTED.equals(action)) {
+            handlePowerConnected();
+        } else if (Intent.ACTION_POWER_DISCONNECTED.equals(action)) {
+            handlePowerDisconnected();
+        } else if (Intent.ACTION_BATTERY_CHANGED.equals(action)) {
+            handleBatteryIntent(intent);
+        }
+    }
+
+    private void handlePowerConnected() {
+        SpeechAction action = manager.onPowerConnected();
+        saveManager();
+        announce(action);
+        updateNotification();
+    }
+
+    private void handlePowerDisconnected() {
+        manager.onPowerDisconnected();
+        saveManager();
+        updateNotification();
+    }
+
+    private void handleBatteryIntent(Intent intent) {
+        int rawLevel = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+        if (rawLevel < 0 || scale <= 0) return;
+
+        int percent = Math.round(rawLevel * 100f / scale);
+        boolean charging = isCharging(intent);
+        currentLevel = percent;
+        currentCharging = charging;
+
+        if (!manager.isInitialized()) {
+            // First reading only establishes a baseline, no phrase on startup.
+            manager.initialize(percent, charging);
+            saveManager();
+            updateNotification();
+            return;
+        }
+
+        SpeechAction action = manager.updateState(percent, charging);
+        saveManager();
+        announce(action);
+        updateNotification();
+    }
+
+    private static boolean isCharging(Intent intent) {
+        int plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+        int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS,
+                BatteryManager.BATTERY_STATUS_UNKNOWN);
+        return plugged != 0
+                || status == BatteryManager.BATTERY_STATUS_CHARGING
+                || status == BatteryManager.BATTERY_STATUS_FULL;
+    }
+
+    private void announce(SpeechAction action) {
+        if (action == null || action == SpeechAction.NONE || !action.shouldSpeak()) return;
+        String phrase = action.getPhrase();
+        speech.speak(phrase);
+        prefs.edit()
+                .putString(Prefs.LAST_PHRASE, phrase)
+                .putLong(Prefs.LAST_TIME, System.currentTimeMillis())
+                .putString(Prefs.LAST_LEVEL_SPOKEN, action.name())
+                .apply();
+    }
+
+    // -------------------------------------------------------- notification
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT < 26 || notificationManager == null) return;
+        NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID,
+                "Озвучивание заряда",
+                NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription("BatteryVoice следит за зарядом аккумулятора");
+        notificationManager.createNotificationChannel(channel);
+    }
+
+    private void startInForeground(Notification notification) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIFICATION_ID, notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
+    }
+
+    private Notification buildNotification() {
+        String text;
+        if (currentLevel < 0) {
+            text = "Слежу за зарядом";
+        } else if (currentCharging) {
+            text = "Заряжается · " + currentLevel + "%";
+        } else {
+            text = "Разряжается · " + currentLevel + "%";
+        }
+
+        Intent open = new Intent(this, MainActivity.class);
+        open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent openPi = PendingIntent.getActivity(this, 0, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Intent stop = new Intent(this, BatteryMonitorService.class);
+        stop.setAction(ACTION_STOP);
+        PendingIntent stopPi = PendingIntent.getService(this, 1, stop,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        return new Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_charging)
+                .setContentTitle("BatteryVoice")
+                .setContentText(text)
+                .setContentIntent(openPi)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Выключить", stopPi)
+                .build();
+    }
+
+    private void updateNotification() {
+        if (notificationManager == null) return;
+        try {
+            notificationManager.notify(NOTIFICATION_ID, buildNotification());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // --------------------------------------------------------- persistence
+
+    private void restoreManager() {
+        if (!prefs.getBoolean(Prefs.INITIALIZED, false)) return;
+        manager.restore(
+                true,
+                prefs.getInt(Prefs.LAST_LEVEL, -1),
+                prefs.getBoolean(Prefs.CHARGING, false),
+                prefs.getBoolean(Prefs.FIRED_20, false),
+                prefs.getBoolean(Prefs.FIRED_10, false),
+                prefs.getBoolean(Prefs.FIRED_35, false),
+                prefs.getBoolean(Prefs.FIRED_95, false));
+        currentLevel = manager.getLastLevel();
+        currentCharging = manager.isCharging();
+    }
+
+    private void saveManager() {
+        prefs.edit()
+                .putBoolean(Prefs.INITIALIZED, manager.isInitialized())
+                .putInt(Prefs.LAST_LEVEL, manager.getLastLevel())
+                .putBoolean(Prefs.CHARGING, manager.isCharging())
+                .putBoolean(Prefs.FIRED_20, manager.isFired20())
+                .putBoolean(Prefs.FIRED_10, manager.isFired10())
+                .putBoolean(Prefs.FIRED_35, manager.isFired35())
+                .putBoolean(Prefs.FIRED_95, manager.isFired95())
+                .apply();
+    }
+}
