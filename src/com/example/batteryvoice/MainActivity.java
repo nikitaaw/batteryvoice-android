@@ -15,12 +15,14 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.TextUtils;
-import android.util.TypedValue;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.CompoundButton;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -146,6 +148,7 @@ public class MainActivity extends Activity {
 
         addCardToContent(content, buildBatteryCard());
         addCardToContent(content, buildToggleCard());
+        addCardToContent(content, buildChargingSettingsCard());
         addCardToContent(content, buildLastPhraseCard());
         addCardToContent(content, buildTestVoiceCard());
         addCardToContent(content, buildRulesCard());
@@ -259,6 +262,168 @@ public class MainActivity extends Activity {
         return card;
     }
 
+    private View buildChargingSettingsCard() {
+        LinearLayout card = card();
+        TextView label = Ui.text(this, "УВЕДОМЛЕНИЯ ПРИ ЗАРЯДКЕ", 10, p.muted);
+        label.setLetterSpacing(0.08f);
+        card.addView(label);
+
+        // 35% / 95% milestones while charging
+        LinearLayout milestoneRow = Ui.row(this);
+        LinearLayout milestoneLabels = Ui.col(this);
+        TextView milestoneTitle = Ui.bold(this, "Пороги во время зарядки", 13, p.fg);
+        TextView milestoneSub = Ui.text(this,
+                "«Заряд 35%» и «Я почти зарядился»", 11, p.muted);
+        milestoneSub.setPadding(0, Ui.dp(this, 2), 0, 0);
+        milestoneLabels.addView(milestoneTitle);
+        milestoneLabels.addView(milestoneSub);
+
+        Switch chargingSwitch = new Switch(this);
+        chargingSwitch.setChecked(prefs.getBoolean(Prefs.CHARGING_NOTIFICATIONS, true));
+        chargingSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                prefs.edit().putBoolean(Prefs.CHARGING_NOTIFICATIONS, isChecked).apply();
+            }
+        });
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        mlp.rightMargin = Ui.dp(this, 10);
+        milestoneRow.addView(milestoneLabels, mlp);
+        milestoneRow.addView(chargingSwitch);
+        LinearLayout.LayoutParams mrlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mrlp.topMargin = Ui.dp(this, 10);
+        card.addView(milestoneRow, mrlp);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(p.border);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1));
+        dlp.topMargin = Ui.dp(this, 12);
+        card.addView(divider, dlp);
+
+        // announcement when the charger is connected
+        LinearLayout connectRow = Ui.row(this);
+        LinearLayout connectLabels = Ui.col(this);
+        TextView connectTitle = Ui.bold(this, "Подключение к зарядке", 13, p.fg);
+        TextView connectSub = Ui.text(this,
+                "Говорить фразу при подключении зарядки", 11, p.muted);
+        connectSub.setPadding(0, Ui.dp(this, 2), 0, 0);
+        connectLabels.addView(connectTitle);
+        connectLabels.addView(connectSub);
+
+        Switch connectSwitch = new Switch(this);
+        connectSwitch.setChecked(prefs.getBoolean(Prefs.CONNECT_NOTIFICATIONS, true));
+        connectSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                prefs.edit().putBoolean(Prefs.CONNECT_NOTIFICATIONS, isChecked).apply();
+            }
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.rightMargin = Ui.dp(this, 10);
+        connectRow.addView(connectLabels, clp);
+        connectRow.addView(connectSwitch);
+        LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        crlp.topMargin = Ui.dp(this, 12);
+        card.addView(connectRow, crlp);
+
+        TextView phraseLabel = Ui.text(this, "Фраза при подключении", 11, p.muted);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = Ui.dp(this, 12);
+        card.addView(phraseLabel, plp);
+
+        final EditText phraseInput = new EditText(this);
+        String savedPhrase = prefs.getString(Prefs.CONNECT_PHRASE, Prefs.DEFAULT_CONNECT_PHRASE);
+        if (savedPhrase == null || savedPhrase.trim().isEmpty()) {
+            savedPhrase = Prefs.DEFAULT_CONNECT_PHRASE;
+        }
+        phraseInput.setText(savedPhrase);
+        phraseInput.setHint(Prefs.DEFAULT_CONNECT_PHRASE);
+        phraseInput.setSingleLine(true);
+        phraseInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        phraseInput.setInputType(InputType.TYPE_CLASS_TEXT);
+        phraseInput.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
+        phraseInput.setTextColor(p.fg);
+        phraseInput.setHintTextColor(p.muted);
+        phraseInput.setBackground(Ui.round(p.bg, p.border, this, 10));
+        phraseInput.setPadding(Ui.dp(this, 12), Ui.dp(this, 10),
+                Ui.dp(this, 12), Ui.dp(this, 10));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.topMargin = Ui.dp(this, 6);
+        card.addView(phraseInput, ilp);
+
+        LinearLayout buttons = Ui.row(this);
+        buttons.setGravity(Gravity.END);
+
+        TextView reset = Ui.text(this, "Сбросить", 12, p.muted);
+        reset.setPadding(Ui.dp(this, 12), Ui.dp(this, 9),
+                Ui.dp(this, 12), Ui.dp(this, 9));
+        reset.setBackground(Ui.ripple(p.surface, this, 9, p.accentSoft));
+        reset.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                phraseInput.setText(Prefs.DEFAULT_CONNECT_PHRASE);
+                phraseInput.setSelection(phraseInput.getText().length());
+                prefs.edit().putString(Prefs.CONNECT_PHRASE, Prefs.DEFAULT_CONNECT_PHRASE).apply();
+                toast("Фраза сброшена: " + Prefs.DEFAULT_CONNECT_PHRASE);
+                hideKeyboard(phraseInput);
+            }
+        });
+        buttons.addView(reset);
+
+        TextView save = Ui.bold(this, "Сохранить", 12, p.accent);
+        save.setPadding(Ui.dp(this, 12), Ui.dp(this, 9),
+                Ui.dp(this, 12), Ui.dp(this, 9));
+        save.setBackground(Ui.ripple(p.accentSoft, this, 9, p.accentSoft));
+        save.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String phrase = phraseInput.getText().toString().trim();
+                if (phrase.isEmpty()) {
+                    phrase = Prefs.DEFAULT_CONNECT_PHRASE;
+                }
+                prefs.edit().putString(Prefs.CONNECT_PHRASE, phrase).apply();
+                phraseInput.setText(phrase);
+                phraseInput.setSelection(phraseInput.getText().length());
+                toast("Фраза сохранена: " + phrase);
+                hideKeyboard(phraseInput);
+            }
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.leftMargin = Ui.dp(this, 8);
+        buttons.addView(save, slp);
+
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = Ui.dp(this, 8);
+        card.addView(buttons, blp);
+
+        TextView hint = Ui.text(this,
+                "Изменения применяются сразу; пустая фраза вернёт «Заряжаюсь».", 10, p.muted);
+        hint.setPadding(0, Ui.dp(this, 2), 0, 0);
+        card.addView(hint);
+
+        return card;
+    }
+
+    private void hideKeyboard(View view) {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
+            }
+            view.clearFocus();
+        } catch (Throwable ignored) {
+        }
+    }
+
     private View buildLastPhraseCard() {
         LinearLayout card = card();
         TextView label = Ui.text(this, "ПОСЛЕДНЕЕ СОБЫТИЕ", 10, p.muted);
@@ -330,10 +495,16 @@ public class MainActivity extends Activity {
         label.setLetterSpacing(0.08f);
         card.addView(label);
 
+        String connectPhrase = prefs.getString(Prefs.CONNECT_PHRASE, Prefs.DEFAULT_CONNECT_PHRASE);
+        if (connectPhrase == null || connectPhrase.trim().isEmpty()) {
+            connectPhrase = Prefs.DEFAULT_CONNECT_PHRASE;
+        }
+        connectPhrase = connectPhrase.trim();
+
         String[][] rules = new String[][]{
                 {"20% при разряде", "«Заряди меня, пожалуйста»"},
                 {"10% при разряде", "«Заряд 10%»"},
-                {"подключение к зарядке", "«Заряжаюсь»"},
+                {"подключение к зарядке", "«" + connectPhrase + "»"},
                 {"35% во время зарядки", "«Заряд 35%»"},
                 {"95% во время зарядки", "«Я почти зарядился»"}
         };

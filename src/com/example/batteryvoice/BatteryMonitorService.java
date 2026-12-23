@@ -139,7 +139,13 @@ public class BatteryMonitorService extends Service {
     private void handlePowerConnected() {
         SpeechAction action = manager.onPowerConnected();
         saveManager();
-        announce(action);
+        if (prefs.getBoolean(Prefs.CONNECT_NOTIFICATIONS, true)) {
+            String phrase = prefs.getString(Prefs.CONNECT_PHRASE, Prefs.DEFAULT_CONNECT_PHRASE);
+            if (phrase == null || phrase.trim().isEmpty()) {
+                phrase = Prefs.DEFAULT_CONNECT_PHRASE;
+            }
+            announce(action, phrase.trim());
+        }
         updateNotification();
     }
 
@@ -169,7 +175,7 @@ public class BatteryMonitorService extends Service {
 
         SpeechAction action = manager.updateState(percent, charging);
         saveManager();
-        announce(action);
+        announce(action, null);
         updateNotification();
     }
 
@@ -182,9 +188,19 @@ public class BatteryMonitorService extends Service {
                 || status == BatteryManager.BATTERY_STATUS_FULL;
     }
 
-    private void announce(SpeechAction action) {
+    private void announce(SpeechAction action, String phraseOverride) {
         if (action == null || action == SpeechAction.NONE || !action.shouldSpeak()) return;
-        String phrase = action.getPhrase();
+
+        // While charging, the 35% and 95% milestones can be switched off.
+        if ((action == SpeechAction.CHARGE_35_PERCENT || action == SpeechAction.ALMOST_CHARGED)
+                && !prefs.getBoolean(Prefs.CHARGING_NOTIFICATIONS, true)) {
+            return;
+        }
+
+        String phrase = phraseOverride != null ? phraseOverride : action.getPhrase();
+        if (phrase == null || phrase.trim().isEmpty()) return;
+        phrase = phrase.trim();
+
         speech.speak(phrase);
         prefs.edit()
                 .putString(Prefs.LAST_PHRASE, phrase)

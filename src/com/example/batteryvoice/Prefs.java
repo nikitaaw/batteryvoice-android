@@ -5,6 +5,10 @@ public final class Prefs {
     public static final String NAME = "battery_voice";
 
     public static final String ENABLED = "enabled";
+    public static final String CHARGING_NOTIFICATIONS = "charging_notifications";
+    public static final String CONNECT_NOTIFICATIONS = "connect_notifications";
+    public static final String CONNECT_PHRASE = "connect_phrase";
+    public static final String DEFAULT_CONNECT_PHRASE = "Заряжаюсь";
     public static final String INITIALIZED = "manager_initialized";
     public static final String LAST_LEVEL = "manager_last_level";
     public static final String CHARGING = "manager_charging";
