@@ -31,6 +31,7 @@ public class BatteryMonitorService extends Service {
     public static final String ACTION_START = "com.example.batteryvoice.action.START";
     public static final String ACTION_STOP = "com.example.batteryvoice.action.STOP";
     public static final String ACTION_CHECK = "com.example.batteryvoice.action.CHECK";
+    public static final String EXTRA_DELAY_MS = "delay_ms";
 
     public static final long CHECK_INTERVAL_MS = 15L * 60L * 1000L;
 
@@ -43,6 +44,8 @@ public class BatteryMonitorService extends Service {
     private NotificationManager notificationManager;
     private boolean receiverRegistered;
     private boolean initialCheckDone;
+    private boolean bootDelayApplied;
+    private long waitingUntil;
     private int currentLevel = -1;
     private boolean currentCharging;
 
@@ -55,12 +58,37 @@ public class BatteryMonitorService extends Service {
     };
 
     public static void start(Context context) {
+        start(context, 0L);
+    }
+
+    /** Starts the service; {@code bootDelayMs} delays the first battery check after boot. */
+    public static void start(Context context, long bootDelayMs) {
         Intent intent = new Intent(context, BatteryMonitorService.class);
         intent.setAction(ACTION_START);
+        if (bootDelayMs > 0L) {
+            intent.putExtra(EXTRA_DELAY_MS, bootDelayMs);
+        }
         if (Build.VERSION.SDK_INT >= 26) {
             context.startForegroundService(intent);
         } else {
             context.startService(intent);
+        }
+    }
+
+    /** Schedules an extra battery check (used by the "check in one minute" button). */
+    public static void scheduleCheckAfter(Context context, long delayMs) {
+        AlarmManager alarmManager = (AlarmManager) context.getSystemService(ALARM_SERVICE);
+        if (alarmManager == null) return;
+        Intent intent = new Intent(context, BatteryMonitorService.class);
+        intent.setAction(ACTION_CHECK);
+        PendingIntent pendingIntent = PendingIntent.getForegroundService(context, 4, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        try {
+            alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + delayMs,
+                    pendingIntent);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -96,8 +124,29 @@ public class BatteryMonitorService extends Service {
             return START_NOT_STICKY;
         }
 
-        if (!initialCheckDone || ACTION_CHECK.equals(action)) {
+        long extraDelay = intent == null ? 0L : intent.getLongExtra(EXTRA_DELAY_MS, 0L);
+        if (extraDelay > 0L && !initialCheckDone && !bootDelayApplied) {
+            bootDelayApplied = true;
+            waitingUntil = SystemClock.elapsedRealtime() + extraDelay;
+            scheduleCheckIn(extraDelay);
+            updateNotification();
+            return START_STICKY;
+        }
+
+        long now = SystemClock.elapsedRealtime();
+        if (!initialCheckDone) {
+            if (waitingUntil > now) {
+                // Still inside the one-minute delay after Android boot;
+                // reschedule in case an alarm was delivered a little early.
+                scheduleCheckIn(waitingUntil - now);
+                updateNotification();
+                return START_STICKY;
+            }
             initialCheckDone = true;
+            waitingUntil = 0L;
+            checkBatteryLevel();
+            scheduleNextCheck();
+        } else if (ACTION_CHECK.equals(action)) {
             checkBatteryLevel();
             scheduleNextCheck();
         } else {
@@ -207,9 +256,13 @@ public class BatteryMonitorService extends Service {
     }
 
     private void scheduleNextCheck() {
+        scheduleCheckIn(CHECK_INTERVAL_MS);
+    }
+
+    private void scheduleCheckIn(long delayMs) {
         AlarmManager alarmManager = (AlarmManager) getSystemService(ALARM_SERVICE);
         if (alarmManager == null) return;
-        long triggerAt = SystemClock.elapsedRealtime() + CHECK_INTERVAL_MS;
+        long triggerAt = SystemClock.elapsedRealtime() + delayMs;
         try {
             alarmManager.setAndAllowWhileIdle(
                     AlarmManager.ELAPSED_REALTIME_WAKEUP,
@@ -305,8 +358,10 @@ public class BatteryMonitorService extends Service {
 
     private Notification buildNotification() {
         String text;
-        if (currentLevel < 0) {
-            text = "Слежу за зарядом";
+        if (waitingUntil > SystemClock.elapsedRealtime()) {
+            text = "Запуск через минуту после загрузки…";
+        } else if (currentLevel < 0) {
+            text = "Слежу за зарядом · каждые 15 минут";
         } else if (currentCharging) {
             text = "Заряжается · " + currentLevel + "%";
         } else {

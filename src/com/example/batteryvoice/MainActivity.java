@@ -149,6 +149,7 @@ public class MainActivity extends Activity {
         addCardToContent(content, buildBatteryCard());
         addCardToContent(content, buildToggleCard());
         addCardToContent(content, buildChargingSettingsCard());
+        addCardToContent(content, buildAutostartCard());
         addCardToContent(content, buildLastPhraseCard());
         addCardToContent(content, buildTestVoiceCard());
         addCardToContent(content, buildRulesCard());
@@ -422,6 +423,105 @@ public class MainActivity extends Activity {
             view.clearFocus();
         } catch (Throwable ignored) {
         }
+    }
+
+    private View buildAutostartCard() {
+        LinearLayout card = card();
+        TextView label = Ui.text(this, "АВТОЗАПУСК", 10, p.muted);
+        label.setLetterSpacing(0.08f);
+        card.addView(label);
+
+        // Start after reboot
+        LinearLayout bootRow = Ui.row(this);
+        LinearLayout bootLabels = Ui.col(this);
+        TextView bootTitle = Ui.bold(this, "Загружаться после перезагрузки", 13, p.fg);
+        TextView bootSub = Ui.text(this,
+                "Запускать службу после включения телефона", 11, p.muted);
+        bootSub.setPadding(0, Ui.dp(this, 2), 0, 0);
+        bootLabels.addView(bootTitle);
+        bootLabels.addView(bootSub);
+
+        Switch bootSwitch = new Switch(this);
+        bootSwitch.setChecked(prefs.getBoolean(Prefs.AUTOSTART_BOOT, true));
+        bootSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                prefs.edit().putBoolean(Prefs.AUTOSTART_BOOT, isChecked).apply();
+            }
+        });
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        blp.rightMargin = Ui.dp(this, 10);
+        bootRow.addView(bootLabels, blp);
+        bootRow.addView(bootSwitch);
+        LinearLayout.LayoutParams brlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brlp.topMargin = Ui.dp(this, 10);
+        card.addView(bootRow, brlp);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(p.border);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1));
+        dlp.topMargin = Ui.dp(this, 12);
+        card.addView(divider, dlp);
+
+        // Delay 1 minute after Android boot
+        LinearLayout delayRow = Ui.row(this);
+        LinearLayout delayLabels = Ui.col(this);
+        TextView delayTitle = Ui.bold(this, "Через 1 минуту после загрузки Android", 13, p.fg);
+        TextView delaySub = Ui.text(this,
+                "Ждать 60 секунд после BOOT_COMPLETED; если выключено — запуск сразу",
+                11, p.muted);
+        delaySub.setPadding(0, Ui.dp(this, 2), 0, 0);
+        delayLabels.addView(delayTitle);
+        delayLabels.addView(delaySub);
+
+        Switch delaySwitch = new Switch(this);
+        delaySwitch.setChecked(prefs.getBoolean(Prefs.AUTOSTART_DELAYED, true));
+        delaySwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                prefs.edit().putBoolean(Prefs.AUTOSTART_DELAYED, isChecked).apply();
+            }
+        });
+        LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        dlp2.rightMargin = Ui.dp(this, 10);
+        delayRow.addView(delayLabels, dlp2);
+        delayRow.addView(delaySwitch);
+        LinearLayout.LayoutParams drlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        drlp.topMargin = Ui.dp(this, 12);
+        card.addView(delayRow, drlp);
+
+        // Test button: schedule a check/start in one minute
+        TextView testButton = Ui.bold(this, "▶  Запустить через минуту", 12, p.accent);
+        testButton.setGravity(Gravity.CENTER);
+        testButton.setPadding(Ui.dp(this, 12), Ui.dp(this, 11),
+                Ui.dp(this, 12), Ui.dp(this, 11));
+        testButton.setBackground(Ui.ripple(p.accentSoft, this, 10, p.accentSoft));
+        testButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!prefs.getBoolean(Prefs.ENABLED, true)) {
+                    toast("Сначала включите озвучивание");
+                    return;
+                }
+                try {
+                    BatteryMonitorService.scheduleCheckAfter(MainActivity.this, 60_000L);
+                    toast("Служба запустится и проверит заряд через минуту");
+                } catch (Throwable ignored) {
+                    toast("Не удалось запланировать запуск");
+                }
+            }
+        });
+        LinearLayout.LayoutParams tblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tblp.topMargin = Ui.dp(this, 12);
+        card.addView(testButton, tblp);
+
+        return card;
     }
 
     private View buildLastPhraseCard() {

@@ -5,6 +5,8 @@ public final class Prefs {
     public static final String NAME = "battery_voice";
 
     public static final String ENABLED = "enabled";
+    public static final String AUTOSTART_BOOT = "autostart_boot";
+    public static final String AUTOSTART_DELAYED = "autostart_delayed";
     public static final String CHARGING_NOTIFICATIONS = "charging_notifications";
     public static final String CONNECT_NOTIFICATIONS = "connect_notifications";
     public static final String CONNECT_PHRASE = "connect_phrase";
