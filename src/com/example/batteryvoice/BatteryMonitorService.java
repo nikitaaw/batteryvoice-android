@@ -33,7 +33,11 @@ public class BatteryMonitorService extends Service {
     public static final String ACTION_CHECK = "com.example.batteryvoice.action.CHECK";
     public static final String EXTRA_DELAY_MS = "delay_ms";
 
-    public static final long CHECK_INTERVAL_MS = 15L * 60L * 1000L;
+    public static final long CHECK_INTERVAL_NORMAL_MS = 15L * 60L * 1000L;
+    public static final long CHECK_INTERVAL_FAST_MS = 5L * 60L * 1000L;
+    public static final long CHECK_INTERVAL_MS = CHECK_INTERVAL_NORMAL_MS;
+    public static final int HIGH_CHARGE_LEVEL = 90;
+    public static final int LOW_DISCHARGE_LEVEL = 30;
 
     private static final String CHANNEL_ID = "battery_voice";
     private static final int NOTIFICATION_ID = 1001;
@@ -216,6 +220,9 @@ public class BatteryMonitorService extends Service {
             announce(action, phrase.trim());
         }
         updateNotification();
+        if (initialCheckDone) {
+            scheduleNextCheck();
+        }
     }
 
     private void handlePowerDisconnected() {
@@ -227,6 +234,9 @@ public class BatteryMonitorService extends Service {
         manager.onPowerDisconnected();
         saveManager();
         updateNotification();
+        if (initialCheckDone) {
+            scheduleNextCheck();
+        }
     }
 
     /** Reads the current battery level via a sticky broadcast, without listening for changes. */
@@ -256,7 +266,23 @@ public class BatteryMonitorService extends Service {
     }
 
     private void scheduleNextCheck() {
-        scheduleCheckIn(CHECK_INTERVAL_MS);
+        scheduleCheckIn(currentCheckIntervalMs());
+    }
+
+    /**
+     * Charging at >= 90% and discharging at <= 30% are checked every 5 minutes;
+     * all other states use 15 minutes.
+     */
+    private long currentCheckIntervalMs() {
+        if (currentLevel >= 0) {
+            if (currentCharging && currentLevel >= HIGH_CHARGE_LEVEL) {
+                return CHECK_INTERVAL_FAST_MS;
+            }
+            if (!currentCharging && currentLevel <= LOW_DISCHARGE_LEVEL) {
+                return CHECK_INTERVAL_FAST_MS;
+            }
+        }
+        return CHECK_INTERVAL_NORMAL_MS;
     }
 
     private void scheduleCheckIn(long delayMs) {

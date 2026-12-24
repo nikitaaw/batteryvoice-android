@@ -2,7 +2,7 @@
 
 Android-приложение `com.example.batteryvoice`, которое голосом сообщает о состоянии аккумулятора.
 
-**APK:** [`dist/batteryvoice.apk`](dist/batteryvoice.apk) · версия 1.3 · minSdk 26 · targetSdk 34
+**APK:** [`dist/batteryvoice.apk`](dist/batteryvoice.apk) · версия 1.4 · minSdk 26 · targetSdk 34
 
 <img src="dist/icon.png" width="120" alt="иконка BatteryVoice">
 
@@ -36,10 +36,13 @@ Android-приложение `com.example.batteryvoice`, которое голо
 
 ## Как работает
 
-- `BatteryMonitorService` — foreground-служба (`specialUse`): **проверяет уровень заряда раз в 15 минут**
-  через `AlarmManager` (`setAndAllowWhileIdle` + `PendingIntent.getForegroundService`), а подключение и
-  отключение зарядки (`ACTION_POWER_CONNECTED` / `ACTION_POWER_DISCONNECTED`) обрабатывает сразу.
-  Уровень читается из липкого `ACTION_BATTERY_CHANGED` без постоянной подписки на его изменения.
+- `BatteryMonitorService` — foreground-служба (`specialUse`): проверяет уровень заряда через `AlarmManager`
+  (`setAndAllowWhileIdle` + `PendingIntent.getForegroundService`) с адаптивным интервалом:
+  - **раз в 5 минут** — при зарядке и уровне **≥ 90%**, а также без зарядки при уровне **≤ 30%**;
+  - **раз в 15 минут** — в остальных случаях (включая зарядку ниже 90%).
+  Подключение и отключение зарядки (`ACTION_POWER_CONNECTED` / `ACTION_POWER_DISCONNECTED`) обрабатываются
+  сразу, и интервал проверки пересчитывается под новое состояние. Уровень читается из липкого
+  `ACTION_BATTERY_CHANGED` без постоянной подписки на его изменения.
 - `BootReceiver` запускает службу после перезагрузки / обновления приложения, если озвучивание включено.
   После загрузки Android (`BOOT_COMPLETED`) запуск можно задержать на 1 минуту (по умолчанию включено):
   служба поднимается сразу, показывает уведомление ожидания и начинает проверки через 60 секунд.
@@ -92,4 +95,4 @@ sh test.sh           # проверки логики порогов
 - На Android 14+ служба объявлена как `specialUse`; для установки вручную это допустимо,
   для Google Play потребовалось бы обоснование типа службы.
 - Проверка уровня идёт через `AlarmManager.setAndAllowWhileIdle`, поэтому в режиме Doze
-  время проверки может немного сдвигаться (примерно раз в 15 минут).
+  время проверки может немного сдвигаться (примерно раз в 5 или 15 минут).
